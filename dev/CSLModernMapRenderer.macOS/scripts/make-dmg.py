@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import platform
 import plistlib
 import subprocess
 import tempfile
@@ -81,7 +82,9 @@ def make_dmg(app, output, version, arch='x86_64'):
                 store[app.name]['Iloc'] = (170, 158)
                 store['Applications']['Iloc'] = (490, 158)
             run('sync')
-            run('bless', '--folder', str(mount), '--openfolder', str(mount))
+            # Apple Silicon hosts cannot set the folder that opens on mount; Finder still keeps the layout.
+            if platform.machine() != 'arm64':
+                run('bless', '--folder', str(mount), '--openfolder', str(mount))
         finally:
             run('hdiutil', 'detach', str(mount))
 
