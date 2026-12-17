@@ -160,11 +160,24 @@ if arch == 'arm64':
             subprocess.run(['lipo', str(path), '-thin', arch, '-output', str(thin)], check=True)
             thin.chmod(mode)
             thin.replace(path)
+
+
+def codesign(path):
+    result = subprocess.run(['codesign', '--force', '--sign', '-', str(path)], capture_output=True, text=True)
+    if result.returncode:
+        raise SystemExit(f'codesign failed ({result.returncode}): {path}\n{result.stdout}{result.stderr}')
+
+
+# Signing the main executable signs the whole bundle, so leave it to the last step,
+# after every nested binary and the cmm script beside it.
+main_executable = app / 'Contents/MacOS/CSLModernMap'
 for path in sorted(macho, key=lambda p: len(p.parts), reverse=True):
-    subprocess.run(['codesign', '--force', '--sign', '-', str(path)], check=True, capture_output=True)
+    if path != main_executable:
+        codesign(path)
 for framework in sorted(app.rglob('*.framework'), key=lambda p: len(p.parts), reverse=True):
-    subprocess.run(['codesign', '--force', '--sign', '-', str(framework)], check=True, capture_output=True)
-subprocess.run(['codesign', '--force', '--sign', '-', str(app)], check=True)
+    codesign(framework)
+codesign(cli)
+codesign(app)
 subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
 manifest = {'version': version, 'architecture': arch, 'minimumSystem': '13.0',
             'signature': 'ad-hoc', 'files': []}
