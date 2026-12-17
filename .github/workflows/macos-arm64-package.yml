@@ -1,0 +1,120 @@
+name: macOS arm64 package
+# Lives on the macos-arm64 branch only, so main stays identical to upstream.
+on:
+  push:
+    branches: [macos-arm64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-arm64-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: '1'
+      QT_QPA_PLATFORM: offscreen
+      CSLMM_MACOS_BUILD: '1'
+      CSLMM_MACOS_ARCH: arm64
+      RUNTIME_TAG: '20261215'
+      RUNTIME_FILE: cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz
+      RUNTIME_SHA256: d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          architecture: arm64
+          cache: pip
+          cache-dependency-path: dev/CSLModernMapRenderer.macOS/requirements-*.lock
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            dev/CSLModernMapRenderer/viewer/package-lock.json
+            dev/third_party/rmp/package-lock.json
+      - name: Show toolchain
+        run: |
+          uname -m
+          sw_vers
+          python -c "import platform, sys; print(sys.version, platform.machine())"
+          xcrun swiftc --version
+      - name: Install build dependencies
+        run: |
+          python -m pip install -r dev/CSLModernMapRenderer.macOS/requirements-macos13.lock
+          python -m pip install -r dev/CSLModernMapRenderer.macOS/requirements-dmg.lock
+      - name: Build shared viewer and editor
+        run: |
+          (cd dev/CSLModernMapRenderer/viewer && npm ci && npm run typecheck && npm run build)
+          (cd dev/third_party/rmp && npm ci && npm run build:embed)
+      - name: Generate and check translations
+        run: |
+          python dev/CSLModernMapRenderer.macOS/scripts/generate-winui-strings.py
+          python dev/CSLModernMapRenderer.macOS/scripts/generate-native-localization.py
+      - name: Download relocatable Python runtime
+        run: |
+          curl -fSL --retry 3 -o "$RUNNER_TEMP/runtime.tar.gz" \
+            "https://github.com/astral-sh/python-build-standalone/releases/download/$RUNTIME_TAG/${RUNTIME_FILE/+/%2B}"
+          echo "$RUNTIME_SHA256  $RUNNER_TEMP/runtime.tar.gz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/runtime"
+          tar -xzf "$RUNNER_TEMP/runtime.tar.gz" -C "$RUNNER_TEMP/runtime"
+      - name: Build application
+        run: |
+          native=dev/CSLModernMapRenderer.macOS/scripts
+          out="$GITHUB_WORKSPACE/artifacts/macos"
+          app="$out/CSLModernMap Renderer.app"
+          mkdir -p "$out"
+          echo "CSLMM_NATIVE_APP_DIR=$app" >> "$GITHUB_ENV"
+          export CSLMM_ENGINE_PYTHON="$(command -v python)"
+          python "$native/install-release-deps.py" --target "$RUNNER_TEMP/release-deps"
+          python "$native/package-app.py" --app-dir "$app" \
+            --runtime "$RUNNER_TEMP/runtime/python" --site-packages "$RUNNER_TEMP/release-deps"
+      - name: Audit architectures, minimum macOS and dependencies
+        run: |
+          python dev/CSLModernMapRenderer.macOS/scripts/audit-bundle.py "$CSLMM_NATIVE_APP_DIR" \
+            --arch arm64 --output artifacts/macos/audit.json
+      - name: Test shared engine
+        run: |
+          export CSLMM_NATIVE_DATA_DIR="$RUNNER_TEMP/cmm-test-data"
+          python -m pytest -q tests/test_engine.py tests/renderer/test_macos_legacy_settings.py tests/renderer/test_preview_export_sizing.py
+      - name: Render a map with the packaged application
+        run: |
+          moved="$RUNNER_TEMP/moved folder"
+          mkdir "$moved"
+          ditto "$CSLMM_NATIVE_APP_DIR" "$moved/CSLModernMap Renderer.app"
+          contents="$moved/CSLModernMap Renderer.app/Contents"
+          lipo -archs "$contents/MacOS/CSLModernMap"
+          cd "$RUNNER_TEMP"
+          "$contents/MacOS/cmm" info "$contents/Resources/examples/cli-lines.cmm"
+          "$contents/MacOS/cmm" export "$contents/Resources/examples/cli-lines.cmm" -o sample.png --view transit --size 1024
+          test -s sample.png
+          codesign --verify --deep --strict "$moved/CSLModernMap Renderer.app"
+          cp sample.png "$GITHUB_WORKSPACE/artifacts/macos/"
+      - name: Create DMG
+        run: CSLMM_DMG_PYTHON="$(command -v python)" bash dev/CSLModernMapRenderer.macOS/scripts/make-dmg.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CSLModernMap-macOS-arm64
+          path: |
+            artifacts/macos/*.dmg
+            artifacts/macos/*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: build-reports
+          path: |
+            artifacts/macos/audit.json
+            artifacts/macos/app-build-manifest.json
+            artifacts/macos/sample.png
+          if-no-files-found: warn
+          retention-days: 30

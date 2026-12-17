@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a relocatable Intel test bundle without changing the Qt environment."""
+"""Build a relocatable test bundle without changing the Qt environment."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -17,7 +17,10 @@ parser.add_argument('--runtime', type=Path, required=True)
 parser.add_argument('--site-packages', type=Path, required=True)
 parser.add_argument('--skip-native-build', action='store_true')
 parser.add_argument('--app-dir', type=Path, help='Output bundle; defaults to the integration candidate')
+arch = os.environ.get('CSLMM_MACOS_ARCH', 'x86_64')
 args = parser.parse_args()
+if arch not in ('x86_64', 'arm64'):
+    parser.error('CSLMM_MACOS_ARCH must be x86_64 or arm64.')
 viewer_assets = repo / 'dev/CSLModernMapRenderer/viewer/dist/assets'
 if any(b'__CSL_NATIVE_CAMERA__' in path.read_bytes() for path in viewer_assets.glob('*.js')):
     parser.error('Rebuild the viewer without VITE_CSLMM_NATIVE_CHECKS before packaging.')
@@ -147,13 +150,23 @@ for path in app.rglob('*'):
         with path.open('rb') as stream:
             if stream.read(4) in magic:
                 macho.append(path)
+if arch == 'arm64':
+    # Qt, lxml and fontTools ship universal2 only; drop their Intel slices before signing.
+    for path in macho:
+        slices = subprocess.check_output(['lipo', '-archs', str(path)], text=True).split()
+        if len(slices) > 1 and arch in slices:
+            mode = path.stat().st_mode
+            thin = path.with_name(path.name + '.thin')
+            subprocess.run(['lipo', str(path), '-thin', arch, '-output', str(thin)], check=True)
+            thin.chmod(mode)
+            thin.replace(path)
 for path in sorted(macho, key=lambda p: len(p.parts), reverse=True):
     subprocess.run(['codesign', '--force', '--sign', '-', str(path)], check=True, capture_output=True)
 for framework in sorted(app.rglob('*.framework'), key=lambda p: len(p.parts), reverse=True):
     subprocess.run(['codesign', '--force', '--sign', '-', str(framework)], check=True, capture_output=True)
 subprocess.run(['codesign', '--force', '--sign', '-', str(app)], check=True)
 subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
-manifest = {'version': version, 'architecture': 'x86_64', 'minimumSystem': '13.0',
+manifest = {'version': version, 'architecture': arch, 'minimumSystem': '13.0',
             'signature': 'ad-hoc', 'files': []}
 for path in sorted(app.rglob('*')):
     if path.is_file() and not path.is_symlink():

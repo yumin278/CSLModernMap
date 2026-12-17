@@ -23,7 +23,10 @@ def attach(image, mount_root, access):
     return Path(next(e['mount-point'] for e in mounted['system-entities'] if 'mount-point' in e))
 
 
-def make_dmg(app, output, version):
+ARCH_LABELS = {'x86_64': 'Intel (x86_64)', 'arm64': 'Apple Silicon (arm64)'}
+
+
+def make_dmg(app, output, version, arch='x86_64'):
     app, output = app.resolve(), output.resolve()
     if app.name != 'CSLModernMap Renderer.app':
         raise ValueError('Expected CSLModernMap Renderer.app')
@@ -38,7 +41,7 @@ def make_dmg(app, output, version):
         image = Image.open(Path(__file__).with_name('dmg-background.png')).convert('RGB')
         draw = ImageDraw.Draw(image)
         font = ImageFont.truetype('/System/Library/Fonts/Helvetica.ttc', 12)
-        draw.text((330, 60), f'v{version} · macOS Intel (x86_64)',
+        draw.text((330, 60), f'v{version} · macOS {ARCH_LABELS[arch]}',
                   font=font, fill='#7f8da5', anchor='mm')
         image.save(stage / '.background.png')
         writable = work / 'layout.dmg'
@@ -117,5 +120,6 @@ if __name__ == '__main__':
     parser.add_argument('--app', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--version', required=True)
+    parser.add_argument('--arch', choices=tuple(ARCH_LABELS), default='x86_64')
     args = parser.parse_args()
-    make_dmg(args.app, args.output, args.version)
+    make_dmg(args.app, args.output, args.version, args.arch)

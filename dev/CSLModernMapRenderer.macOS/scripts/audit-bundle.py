@@ -9,6 +9,7 @@ import subprocess
 p = argparse.ArgumentParser()
 p.add_argument('bundle', type=Path)
 p.add_argument('--output', type=Path, required=True)
+p.add_argument('--arch', choices=('x86_64', 'arm64'), default='x86_64')
 a = p.parse_args()
 magic = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'}
 paths = []
@@ -20,16 +21,18 @@ for f in a.bundle.rglob('*'):
 
 def inspect(f):
     arch = subprocess.check_output(['lipo', '-archs', str(f)], text=True).strip()
-    loads = subprocess.check_output(['otool', '-arch', 'x86_64', '-l', str(f)], text=True)
+    if a.arch not in arch.split():
+        return {'path': str(f.relative_to(a.bundle)), 'architectures': arch, 'minimumOS': [],
+                'dependencies': [], 'errors': [f'No {a.arch} slice']}
+    loads = subprocess.check_output(['otool', '-arch', a.arch, '-l', str(f)], text=True)
     versions = re.findall(r'\bminos (\d+(?:\.\d+)*)', loads)
     versions += re.findall(r'cmd LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version (\d+(?:\.\d+)*)', loads)
-    deps = subprocess.check_output(['otool', '-arch', 'x86_64', '-L', str(f)], text=True).splitlines()[1:]
+    deps = subprocess.check_output(['otool', '-arch', a.arch, '-L', str(f)], text=True).splitlines()[1:]
     deps = [line.strip().split(' (')[0] for line in deps]
-    ids = subprocess.check_output(['otool', '-arch', 'x86_64', '-D', str(f)], text=True).splitlines()[1:]
+    ids = subprocess.check_output(['otool', '-arch', a.arch, '-D', str(f)], text=True).splitlines()[1:]
     deps = [x for x in deps if x not in ids]
     outside = [x for x in deps if x.startswith('/') and not x.startswith(('/usr/lib/', '/System/Library/'))]
     errors = []
-    if 'x86_64' not in arch.split(): errors.append('No Intel slice')
     if any(tuple(map(int, v.split('.'))) > (13, 0, 0) for v in versions): errors.append('Minimum OS exceeds macOS 13.0')
     if outside: errors.append('External dependencies: ' + repr(outside))
     return {'path': str(f.relative_to(a.bundle)), 'architectures': arch, 'minimumOS': versions, 'dependencies': deps, 'errors': errors}

@@ -3,6 +3,11 @@ set -euo pipefail
 SOURCE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_DIR="$(cd "$SOURCE_DIR/../.." && pwd)"
 WORKSPACE_DIR="${CSLMM_WORKSPACE_DIR:-$REPO_DIR}"
+TARGET_ARCH="${CSLMM_MACOS_ARCH:-x86_64}"
+case "$TARGET_ARCH" in
+    x86_64|arm64) ;;
+    *) echo "CSLMM_MACOS_ARCH must be x86_64 or arm64." >&2; exit 2 ;;
+esac
 build_dir=native-integration
 swift_inputs=("$SOURCE_DIR"/Sources/*.swift)
 with_checks=false
@@ -36,7 +41,7 @@ if target.exists():
 shutil.copytree(source, target)
 SYNC_RMP
 fi
-xcrun swiftc -whole-module-optimization "${swift_inputs[@]}" -o "$APP_DIR/Contents/MacOS/CSLModernMap" -target x86_64-apple-macosx13.0 -module-cache-path "$WORKSPACE_DIR/work/native-integration/swift-cache" -framework AppKit -framework WebKit -framework CryptoKit
+xcrun swiftc -whole-module-optimization "${swift_inputs[@]}" -o "$APP_DIR/Contents/MacOS/CSLModernMap" -target "$TARGET_ARCH-apple-macosx13.0" -module-cache-path "$WORKSPACE_DIR/work/native-integration/swift-cache" -framework AppKit -framework WebKit -framework CryptoKit
 cp -R "$SOURCE_DIR/Resources/Themes" "$SOURCE_DIR/Resources/TransitLabels" "$APP_DIR/Contents/Resources/"
 mkdir -p "$APP_DIR/Contents/Resources/RmpFacilities"
 cp "$REPO_DIR/dev/third_party/rmp/public/images/facilities/"*.svg "$APP_DIR/Contents/Resources/RmpFacilities/"
